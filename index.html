@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#102b50">
+<title>Smart ID Scanner</title>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#f1f5f9;color:#172b45;
+ font-family:Arial,"Noto Sans Bengali",sans-serif;
+}
+header{
+ background:#102b50;color:white;padding:22px 18px;
+ text-align:center;border-radius:0 0 22px 22px;
+}
+header h2{margin:0 0 7px}
+header p{margin:0;font-size:13px;color:#cbd5e1}
+main{max-width:520px;margin:20px auto;padding:0 14px}
+.card{
+ background:white;padding:18px;margin-bottom:15px;
+ border-radius:15px;box-shadow:0 3px 12px #0000000b;
+}
+h3{font-size:17px;margin:0 0 14px}
+label{display:block;font-size:13px;font-weight:bold;margin:12px 0 6px}
+input,select{
+ width:100%;padding:12px;border:1px solid #d5deea;
+ border-radius:9px;font-size:15px;background:white;
+}
+button{
+ border:0;border-radius:10px;padding:13px;
+ font-size:15px;font-weight:bold;cursor:pointer;
+}
+.primary{background:#1765d1;color:white;width:100%}
+.secondary{background:#e9f1ff;color:#1455a5;width:100%;margin-top:9px}
+#preview{width:100%;max-height:300px;object-fit:contain;
+ display:none;margin-top:13px;border-radius:10px}
+#status{font-size:13px;color:#1765d1;margin-top:12px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.note{font-size:12px;color:#64748b;line-height:1.6}
+</style>
+</head>
+
+<body>
+<header>
+<h2>Smart ID Scanner</h2>
+<p>NID & Birth Registration Scanner</p>
+</header>
+
+<main>
+<div class="card">
+<h3>১. কার্ড নির্বাচন</h3>
+<select id="cardType">
+<option value="nid">জাতীয় পরিচয়পত্র (NID)</option>
+<option value="birth">জন্মনিবন্ধন কার্ড</option>
+</select>
+
+<label>কার্ডের ছবি তুলুন অথবা নির্বাচন করুন</label>
+<input id="photo" type="file" accept="image/*" capture="environment">
+<img id="preview" alt="Card preview">
+</div>
+
+<div class="card">
+<h3>২. স্ক্যান করুন</h3>
+<button class="primary" id="scan">⚡ দ্রুত স্ক্যান শুরু করুন</button>
+<div id="status">স্ক্যানের জন্য ছবি নির্বাচন করুন।</div>
+<p class="note">প্রথমবার বাংলা ও ইংরেজি OCR ডেটা ডাউনলোড হতে পারে। ছবির মান ও ফোনের ক্ষমতা অনুযায়ী স্ক্যানের সময় পরিবর্তিত হবে।</p>
+</div>
+
+<div class="card">
+<h3>৩. শনাক্ত করা তথ্য</h3>
+
+<label>নাম (বাংলা)</label>
+<input id="nameBn" placeholder="বাংলা নাম">
+
+<label>নাম (ইংরেজি)</label>
+<input id="nameEn" placeholder="English Name">
+
+<label>পিতার নাম</label>
+<input id="father" placeholder="পিতার নাম">
+
+<label>মাতার নাম</label>
+<input id="mother" placeholder="মাতার নাম">
+
+<label>স্বামীর নাম (প্রযোজ্য হলে)</label>
+<input id="husband" placeholder="স্বামীর নাম">
+
+<div class="row">
+<div>
+<label>জন্মতারিখ</label>
+<input id="dob" placeholder="DD/MM/YYYY">
+</div>
+<div>
+<label>কার্ড নম্বর</label>
+<input id="number" placeholder="NID / Birth No.">
+</div>
+</div>
+
+<button class="secondary" id="copy">তথ্য কপি করুন</button>
+<button class="secondary" id="reset">নতুন স্ক্যান</button>
+</div>
+
+<p class="note">গোপনীয়তা: ছবির OCR ব্রাউজারেই সম্পন্ন হয়। এই অ্যাপের কোডে কোনো সার্ভারে কার্ডের তথ্য পাঠানোর ব্যবস্থা নেই। তবে OCR লাইব্রেরি ও ভাষার ডেটা CDN থেকে ডাউনলোড হয়।</p>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let selectedImage = null;
+let worker = null;
+
+$('photo').addEventListener('change', e => {
+ const file = e.target.files[0];
+ if (!file) return;
+
+ selectedImage = file;
+ const url = URL.createObjectURL(file);
+ $('preview').src = url;
+ $('preview').style.display = 'block';
+ $('status').textContent = 'ছবি প্রস্তুত। এখন স্ক্যান করুন।';
+});
+
+function clean(s){
+ return s.replace(/[|]/g,' ').replace(/\s+/g,' ').trim();
+}
+
+function extract(text, patterns){
+ for(const pattern of patterns){
+  const match = text.match(pattern);
+  if(match && match[1]) return clean(match[1]);
+ }
+ return '';
+}
+
+function formatDate(value){
+ const m = value.match(/(\d{1,2})[\/.\-\s](\d{1,2})[\/.\-\s](\d{4})/);
+ if(!m) return value;
+ return `${m[1].padStart(2,'0')}/${m[2].padStart(2,'0')}/${m[3]}`;
+}
+
+function fillResults(text){
+ const lines = text.split(/\n/).map(clean).filter(Boolean);
+ const joined = lines.join('\n');
+
+ $('nameBn').value = extract(joined,[
+ /(?:নাম|নামঃ|নাম:)\s*([^\n]+)/,
+ /(?:Name|নাম)\s*[:ঃ]\s*([^\n]+)/
+ ]);
+
+ $('nameEn').value = extract(joined,[
+ /(?:Name|নাম)\s*[:ঃ]\s*([A-Z][A-Z .'-]{3,})/i
+ ]);
+
+ $('father').value = extract(joined,[
+ /(?:পিতা|পিতার নাম|Father(?:'s)? Name)\s*[:ঃ]?\s*([^\n]+)/i
+ ]);
+
+ $('mother').value = extract(joined,[
+ /(?:মাতা|মাতার নাম|Mother(?:'s)? Name)\s*[:ঃ]?\s*([^\n]+)/i
+ ]);
+
+ $('husband').value = extract(joined,[
+ /(?:স্বামী|স্বামীর নাম|Husband(?:'s)? Name)\s*[:ঃ]?\s*([^\n]+)/i
+ ]);
+
+ let date = extract(joined,[
+ /(?:জন্ম তারিখ|জন্মতারিখ|Date of Birth|Birth Date)\s*[:ঃ]?\s*(\d{1,2}[\/.\-\s]\d{1,2}[\/.\-\s]\d{4})/i
+ ]);
+
+ if(!date){
+  const match = joined.match(/\b\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{4}\b/);
+  if(match) date = match[0];
+ }
+ $('dob').value = date ? formatDate(date) : '';
+
+ const nums = joined.match(/\b\d{10,17}\b/g);
+ if(nums) $('number').value = nums[0];
+
+ $('status').textContent =
+ 'স্ক্যান শেষ। শনাক্ত করা তথ্যগুলো যাচাই ও সংশোধন করুন।';
+}
+
+$('scan').addEventListener('click', async () => {
+ if(!selectedImage){
+  $('status').textContent = 'প্রথমে কার্ডের ছবি নির্বাচন করুন।';
+  return;
+ }
+
+ $('scan').disabled = true;
+
+ try{
+  $('status').textContent = 'OCR প্রস্তুত হচ্ছে...';
+
+  if(!worker){
+   worker = await Tesseract.createWorker(
+    ['ben','eng'],
+    1,
+    {
+     logger: m => {
+      if(m.status === 'recognizing text'){
+       $('status').textContent =
+        'স্ক্যান চলছে: '+Math.round(m.progress*100)+'%';
+      }
+     }
+    }
+   );
+  }
+
+  $('status').textContent = 'ছবি স্ক্যান হচ্ছে...';
+
+  const result = await worker.recognize(selectedImage);
+  fillResults(result.data.text);
+
+ }catch(error){
+  console.error(error);
+  $('status').textContent =
+   'স্ক্যান ব্যর্থ হয়েছে। ইন্টারনেট ও ছবির মান পরীক্ষা করুন।';
+ }finally{
+  $('scan').disabled = false;
+ }
+});
+
+$('copy').addEventListener('click', async () => {
+ const fields = [
+  ['নাম (বাংলা)','nameBn'],
+  ['নাম (ইংরেজি)','nameEn'],
+  ['পিতার নাম','father'],
+  ['মাতার নাম','mother'],
+  ['স্বামীর নাম','husband'],
+  ['জন্মতারিখ','dob'],
+  ['কার্ড নম্বর','number']
+ ];
+
+ const result = fields.map(([label,id]) =>
+  label+': '+$(id).value
+ ).join('\n');
+
+ try{
+  await navigator.clipboard.writeText(result);
+  $('status').textContent = 'তথ্য কপি হয়েছে।';
+ }catch(e){
+  $('status').textContent = 'কপি করা যায়নি। HTTPS ব্যবহার করুন।';
+ }
+});
+
+$('reset').addEventListener('click', () => {
+ selectedImage = null;
+ $('photo').value = '';
+ $('preview').src = '';
+ $('preview').style.display = 'none';
+
+ ['nameBn','nameEn','father','mother','husband','dob','number']
+ .forEach(id => $(id).value = '');
+
+ $('status').textContent = 'নতুন স্ক্যানের জন্য প্রস্তুত।';
+});
+</script>
+</body>
+  </html>
